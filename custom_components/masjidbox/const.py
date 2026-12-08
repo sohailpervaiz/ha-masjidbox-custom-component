@@ -1,16 +1,15 @@
 DOMAIN = "masjidbox"
 
-DEFAULT_DAYS = 7
-
-API_URL = (
-    "https://api.masjidbox.com/1.0/masjidbox/landing/athany/"
-    "{slug}?get=at&days={days}&begin={begin}"
-)
+API_BASE = "https://hub.masjidbox.com/v1"
 
 PLATFORMS: list[str] = ["sensor"]
 
+# Identifies the device and its entities: the page slug on entries created before
+# the official API, the masjid id (msj_…) on new ones.
 CONF_SLUG = "slug"
 CONF_APIKEY = "apikey"
-CONF_DAYS = "days"
+CONF_MASJID_ID = "masjid_id"
+CONF_NAME = "name"
+CONF_QUERY = "query"
 
 COORDINATOR_KEY = "coordinator"

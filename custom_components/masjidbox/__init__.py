@@ -3,13 +3,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
+from datetime import timedelta
 
-from aiohttp import ClientError, ClientSession
+from aiohttp import ClientSession
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -17,16 +17,15 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.helpers.typing import ConfigType
 
+from .api import MasjidboxAuthError, MasjidboxError, weekly_schedule
 from .const import (
-    API_URL,
     COORDINATOR_KEY,
-    DEFAULT_DAYS,
     DOMAIN,
-    PLATFORMS,
     CONF_SLUG,
     CONF_APIKEY,
-    CONF_DAYS,
+    CONF_MASJID_ID,
 )
+from .schedule import to_timetable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +48,7 @@ class MasjidBoxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data = entry.data
         self._slug: str = data.get(CONF_SLUG, "")
         self._apikey: str = data.get(CONF_APIKEY, data.get(CONF_API_KEY, ""))
-        self._days: int = data.get(CONF_DAYS, DEFAULT_DAYS)
+        self._masjid_id: str | None = data.get(CONF_MASJID_ID)
 
         super().__init__(
             hass,
@@ -59,51 +58,20 @@ class MasjidBoxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch data from MasjidBox API."""
-        # Compute today's midnight in UTC with milliseconds and +00:00
-        now_utc = datetime.now(timezone.utc)
-        midnight_utc = datetime(
-            year=now_utc.year,
-            month=now_utc.month,
-            day=now_utc.day,
-            tzinfo=timezone.utc,
-        )
-        begin = midnight_utc.isoformat(timespec="milliseconds")
-        
-        encoded_begin = quote(begin, safe="")
-
-        url = API_URL.format(
-            slug=self._slug,
-            days=self._days,
-            begin=encoded_begin,
-        )
-
-        headers = {
-            "apikey": self._apikey,
-        }
-
-        _LOGGER.debug("Requesting MasjidBox data from %s", url)
-
+        """Fetch this week's times from the Masjidbox API."""
+        if not self._masjid_id:
+            # Set up before the official API: ask for a key and the masjid again.
+            raise ConfigEntryAuthFailed("Reconfigure MasjidBox with an API key")
         try:
-            async with self._session.get(url, headers=headers, timeout=30) as resp:
-                if resp.status != 200:
-                    text = await resp.text()
-                    raise UpdateFailed(
-                        f"Error fetching MasjidBox data: HTTP {resp.status} - {text}"
-                    )
-
-                data = await resp.json()
-        except (ClientError, TimeoutError) as err:
+            return to_timetable(
+                await weekly_schedule(self._session, self._apikey, self._masjid_id)
+            )
+        except MasjidboxAuthError as err:
+            raise ConfigEntryAuthFailed(f"API key refused: {err}") from err
+        except MasjidboxError as err:
             raise UpdateFailed(f"Error communicating with MasjidBox API: {err}") from err
-        except Exception as err:  # pragma: no cover - defensive
-            raise UpdateFailed(f"Unexpected error from MasjidBox API: {err}") from err
-
-        if not isinstance(data, dict):
-            raise UpdateFailed("Invalid data from MasjidBox API (expected JSON object)")
-
-        _LOGGER.debug("MasjidBox API response for slug %s: %s", self._slug, data)
-
-        return data
+        except (KeyError, TypeError, ValueError) as err:
+            raise UpdateFailed(f"Unexpected answer from MasjidBox API: {err!r}") from err
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

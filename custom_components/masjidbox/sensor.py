@@ -21,6 +21,7 @@ from .const import (
     COORDINATOR_KEY,
     DOMAIN,
     CONF_SLUG,
+    CONF_NAME,
 )
 
 
@@ -122,6 +123,7 @@ class MasjidBoxBaseEntity(CoordinatorEntity[MasjidBoxCoordinator], SensorEntity)
     """Base class for MasjidBox entities."""
 
     _attr_has_entity_name = True
+    _attr_attribution = "Prayer times provided by Masjidbox"
 
     def __init__(
         self,
@@ -135,9 +137,14 @@ class MasjidBoxBaseEntity(CoordinatorEntity[MasjidBoxCoordinator], SensorEntity)
 
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, slug)},
-            name=f"MasjidBox ({slug})",
+            name=f"MasjidBox ({entry.data.get(CONF_NAME, slug)})",
             manufacturer="MasjidBox",
         )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The masjid's report link, to show next to the times."""
+        return {"report_url": (self.coordinator.data or {}).get("report_url")}
 
     @property
     def _today(self) -> dict[str, Any] | None:

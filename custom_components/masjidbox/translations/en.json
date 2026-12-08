@@ -3,18 +3,27 @@
     "step": {
       "user": {
         "title": "MasjidBox Prayer Times",
-        "description": "Configure MasjidBox mosque settings.",
+        "description": "Enter your Masjidbox API key and the name of your mosque.",
         "data": {
-          "slug": "Mosque slug (e.g. bathgatemosque)",
-          "apikey": "MasjidBox API key",
-          "days": "Number of days to fetch (default 7)"
+          "apikey": "Masjidbox API key",
+          "query": "Mosque name"
+        }
+      },
+      "masjid": {
+        "title": "Pick your mosque",
+        "data": {
+          "masjid_id": "Mosque"
         }
       }
     },
     "error": {
-      "slug_required": "Mosque slug is required.",
-      "apikey_required": "API key is required.",
-      "already_configured": "This mosque is already configured."
+      "invalid_auth": "This API key was refused.",
+      "cannot_connect": "Could not reach Masjidbox. Try again later.",
+      "no_results": "No mosque found with this name."
+    },
+    "abort": {
+      "already_configured": "This mosque is already configured.",
+      "reauth_successful": "MasjidBox is reconfigured."
     }
   }
 }

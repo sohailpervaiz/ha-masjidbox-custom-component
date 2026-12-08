@@ -10,11 +10,32 @@ Accurate mosque-specific Adhan & Iqamah times directly from MasjidBox – ready 
 Before using this integration, you need:
 
 1. Home Assistant – Any recent version of Home Assistant Core or OS
-2. MasjidBox account / API key – From your MasjidBox administrator or dashboard
-3. A MasjidBox mosque slug – For example: `bathgatemosque`
+2. A Masjidbox API key – see [Get an API key](#get-an-api-key)
+3. A mosque that publishes on Masjidbox
 4. Internet access – The integration polls the MasjidBox cloud API
 
 This is a custom component, not an official Home Assistant integration. It installs into `custom_components/masjidbox`.
+
+## Get an API key
+
+The [Masjidbox API](https://hub.masjidbox.com/docs) is free. Each household uses its own key:
+
+1. Sign in at [hub.masjidbox.com/console](https://hub.masjidbox.com/console) and request a project.
+2. Choose **personal use** and name the mosques you follow (1 to 3).
+3. A person reviews the request. Once it is approved, create a **secret key** (`mbx_sk_live_…`).
+
+A personal project is for you and your household: see the [developer terms, §8](https://hub.masjidbox.com/terms).
+
+Where the times show on a screen, put the mosque's **Report an error** link next to them. Every sensor carries it in its `report_url` attribute:
+
+```yaml
+type: markdown
+content: >
+  Prayer times provided by Masjidbox ·
+  [Report an error]({{ state_attr('sensor.your_fajr_sensor', 'report_url') }})
+```
+
+**Upgrading:** Home Assistant asks you to reconfigure the integration. Enter your API key and pick your mosque once; entity ids stay the same.
 
 ## Why Use This?
 
@@ -41,7 +62,7 @@ Important: This integration reads from MasjidBox only. It does not create or mod
   Uses the same timetable your MasjidBox mosque publishes.
 
 - Per-mosque configuration  
-  Point it at any MasjidBox mosque via its slug and API key.
+  Search your mosque by name and enter your API key.
 
 - Adhan & Iqamah entities  
   Timestamp sensors for:
@@ -58,7 +79,7 @@ Important: This integration reads from MasjidBox only. It does not create or mod
   Efficient, centralized polling of the MasjidBox API.
 
 - Multiple mosques  
-  Add more than one instance for different mosques (different slugs/API keys).
+  Add more than one instance for different mosques.
 
 ## What This Integration Provides
 
@@ -102,16 +123,13 @@ All Adhan/Iqamah sensors:
 ## Features
 
 - Today-focused timetable  
-  Always exposes today’s times from the `timetable[0]` entry returned by MasjidBox.
-
-- Automatic daily window  
-  Uses today’s midnight as the API `begin` parameter and fetches multiple days; entities are based on “day 0” (today).
+  Always exposes today’s times, the first day of the weekly answer.
 
 - Time zone aware  
-  API returns times in UTC (`Z`), converted safely for Home Assistant.
+  Times are read in the mosque’s own time zone.
 
 - Supports multiple mosques  
-  Add separate instances for different MasjidBox slugs.
+  Add separate instances for different mosques.
 
 - Lightweight  
   One API call per interval (default hourly) via `DataUpdateCoordinator`.
@@ -148,11 +166,8 @@ Manual Installation (for local dev or without HACS):
 
 1. Go to Settings → Devices & services → + Add Integration
 2. Search for “MasjidBox Prayer Times”
-3. Enter:
-   - Mosque slug: for example `bathgatemosque`
-   - MasjidBox API key
-   - Days to fetch: for example `7` (default; only today is used for entities)
-4. Click Submit and wait for success.
+3. Enter your API key and the name of your mosque
+4. Pick your mosque in the results
 
 ### 3. Use the Entities
 
@@ -210,69 +225,9 @@ automation:
 
 ## How It Works
 
-### The Data Flow
-
-1. Config Flow (UI)  
-   You provide:
-   - Mosque slug (for example `bathgatemosque`)
-   - API key
-   - Number of days to fetch
-
-2. Coordinator Fetch  
-   The integration’s DataUpdateCoordinator:
-
-   - Computes `begin` = today at 00:00:00.000 UTC (`+00:00`)
-   - Calls:
-
-     https://api.masjidbox.com/1.0/masjidbox/landing/athany/{slug}?get=at&days={days}&begin={begin}
-
-   - Uses header: apikey: <your_api_key>
-   - Receives the JSON payload (including `timetable`)
-
-3. Entity Update  
-   Each sensor (Adhan/Iqamah/Hijri):
-
-   - Reads from coordinator.data["timetable"][0]
-   - Parses the relevant field (for example fajr, iqamah.fajr, hijri.formatted)
-   - For times: converts "2025-12-05T06:09:00Z" into a timezone-aware datetime
-   - Updates its native_value accordingly
-
-4. Home Assistant UI / Automations  
-   Home Assistant treats these as first-class entities:
-   - They show up as timestamps or text
-   - Can be used in triggers, conditions, and actions
-
-### Example API-to-Entity Mapping
-
-Given a timetable[0] entry like:
-
-{
-  "date": "2025-12-05T00:00:00Z",
-  "fajr": "2025-12-05T06:09:00Z",
-  "sunrise": "2025-12-05T08:28:00Z",
-  "dhuhr": "2025-12-05T12:09:00Z",
-  "asr": "2025-12-05T13:53:00Z",
-  "maghrib": "2025-12-05T15:47:00Z",
-  "isha": "2025-12-05T17:38:00Z",
-  "hijri": {
-    "formatted": "الجمعة 15 جمادى الآخرة 1447"
-  },
-  "iqamah": {
-    "fajr": "2025-12-05T07:30:00Z",
-    "dhuhr": "2025-12-05T13:15:00Z",
-    "asr": "2025-12-05T14:00:00Z",
-    "maghrib": "2025-12-05T15:47:00Z",
-    "isha": "2025-12-05T19:00:00Z"
-  }
-}
-
-This becomes:
-
-- sensor.adhan_fajr → 2025-12-05T06:09:00+00:00
-- sensor.iqamah_fajr → 2025-12-05T07:30:00+00:00
-- sensor.adhan_maghrib → 2025-12-05T15:47:00+00:00
-- sensor.iqamah_maghrib → 2025-12-05T15:47:00+00:00
-- sensor.hijri_date → الجمعة 15 جمادى الآخرة 1447
+1. The setup form searches `GET https://hub.masjidbox.com/v1/masjids/search?q=…` with your key (`Authorization: Bearer …`).
+2. Every hour the integration reads `GET /v1/masjids/{id}/prayer-times/weekly`.
+3. The sensors show today’s athan, iqamah (if the mosque sets it), sunrise and Hijri date.
 
 ## Debug Logging
 
@@ -300,20 +255,16 @@ This will show:
 ### “Failed to fetch data from MasjidBox”
 
 Possible causes:
-- Invalid API key
-- Wrong slug
+- Invalid or revoked API key
+- The key has reached its limit for the day
 - MasjidBox API is unavailable
 
-Steps:
-1. Check Logs → look for messages from `custom_components.masjidbox`.
-2. Verify slug and API key with a direct curl command on your machine.
-3. Try again after some time if the service is down.
+Check the logs for messages from `custom_components.masjidbox`.
 
 ### Sensors are `unknown` or `unavailable`
 
-- Check if `timetable` is present in the API response.
-- Confirm that at least one entry exists (`timetable[0]`).
-- Look at debug logs for JSON structure issues.
+- Iqamah sensors stay unknown when the mosque does not publish iqamah times.
+- Check the debug logs for errors.
 
 ### Time appears in UTC instead of local
 
