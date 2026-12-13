@@ -142,6 +142,33 @@
           "path": ["v1", "masjids", "{{masjidId}}", "jumuah-times"]
         }
       }
+    },
+    {
+      "name": "Donation campaign",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/v1/masjids/{{masjidId}}/donation-campaign",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "masjids", "{{masjidId}}", "donation-campaign"]
+        },
+        "description": "404 DONATION_CAMPAIGN_NOT_FOUND is expected for a mosque with no active campaign — check the masjid's `hasDonationCampaign` field first."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    const json = pm.response.json();",
+              "    pm.test('has a title', () => pm.expect(json.title).to.be.a('string'));",
+              "} else {",
+              "    pm.test('404 means no active campaign', () => pm.response.to.have.status(404));",
+              "}"
+            ]
+          }
+        }
+      ]
     }
   ]
 }
