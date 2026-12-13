@@ -3,8 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
+from datetime import timedelta
 
 from aiohttp import ClientError, ClientSession
 from homeassistant.config_entries import ConfigEntry
@@ -18,7 +17,8 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    API_URL,
+    API_BASE,
+    CONF_MASJID_ID,
     COORDINATOR_KEY,
     DEFAULT_DAYS,
     DOMAIN,
@@ -50,6 +50,7 @@ class MasjidBoxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._slug: str = data.get(CONF_SLUG, "")
         self._apikey: str = data.get(CONF_APIKEY, data.get(CONF_API_KEY, ""))
         self._days: int = data.get(CONF_DAYS, DEFAULT_DAYS)
+        self._masjid_id: str = data.get(CONF_MASJID_ID, "")
 
         super().__init__(
             hass,
@@ -58,51 +59,45 @@ class MasjidBoxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(minutes=60),
         )
 
-    async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch data from MasjidBox API."""
-        # Compute today's midnight in UTC with milliseconds and +00:00
-        now_utc = datetime.now(timezone.utc)
-        midnight_utc = datetime(
-            year=now_utc.year,
-            month=now_utc.month,
-            day=now_utc.day,
-            tzinfo=timezone.utc,
-        )
-        begin = midnight_utc.isoformat(timespec="milliseconds")
-        
-        encoded_begin = quote(begin, safe="")
-
-        url = API_URL.format(
-            slug=self._slug,
-            days=self._days,
-            begin=encoded_begin,
-        )
-
-        headers = {
-            "apikey": self._apikey,
-        }
-
-        _LOGGER.debug("Requesting MasjidBox data from %s", url)
-
+    async def _get_json(self, path: str, params: dict[str, str] | None = None) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {self._apikey}"}
+        url = f"{API_BASE}{path}"
         try:
-            async with self._session.get(url, headers=headers, timeout=30) as resp:
+            async with self._session.get(
+                url, headers=headers, params=params, timeout=30
+            ) as resp:
                 if resp.status != 200:
                     text = await resp.text()
                     raise UpdateFailed(
                         f"Error fetching MasjidBox data: HTTP {resp.status} - {text}"
                     )
-
                 data = await resp.json()
         except (ClientError, TimeoutError) as err:
             raise UpdateFailed(f"Error communicating with MasjidBox API: {err}") from err
-        except Exception as err:  # pragma: no cover - defensive
-            raise UpdateFailed(f"Unexpected error from MasjidBox API: {err}") from err
-
         if not isinstance(data, dict):
             raise UpdateFailed("Invalid data from MasjidBox API (expected JSON object)")
+        return data
 
-        _LOGGER.debug("MasjidBox API response for slug %s: %s", self._slug, data)
+    async def _resolve_masjid_id(self) -> str:
+        """Return the msj_ id. Set by the config flow; search by name as a fallback
+        for entries created before the masjid picker existed."""
+        if self._masjid_id:
+            return self._masjid_id
+        result = await self._get_json("/v1/masjids/search", {"q": self._slug})
+        items = result.get("data") or []
+        if not items:
+            raise UpdateFailed(
+                f"No MasjidBox masjid found for '{self._slug}'; remove and re-add "
+                "this integration to pick the masjid by name"
+            )
+        self._masjid_id = items[0]["id"]
+        return self._masjid_id
 
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Fetch this week's prayer times from the MasjidBox Hub API."""
+        masjid_id = await self._resolve_masjid_id()
+        data = await self._get_json(f"/v1/masjids/{masjid_id}/prayer-times/weekly")
+        _LOGGER.debug("MasjidBox API response for %s: %s", masjid_id, data)
         return data
 
 

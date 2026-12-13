@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Any
 import logging
 
@@ -92,30 +93,25 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-def _parse_timestamp(value: str | None) -> datetime | None:
-    """Parse API datetime string to tz-aware datetime."""
-    if not value:
+def _parse_time(day: str | None, value: str | None, tz: str | None) -> datetime | None:
+    """Combine YYYY-MM-DD and wall-clock HH:mm in the masjid timezone."""
+    if not day or not value:
         return None
     try:
-        # Replace trailing 'Z' with +00:00 to make it ISO 8601 with offset
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except (ValueError, TypeError):
+        return datetime.fromisoformat(f"{day}T{value}").replace(
+            tzinfo=ZoneInfo(tz or "UTC")
+        )
+    except (ValueError, TypeError, KeyError):
         return None
 
 
 def _get_today_data(data: dict[str, Any]) -> dict[str, Any] | None:
-    """Return timetable[0] if present."""
-    timetable = data.get("timetable")
-    if not isinstance(timetable, list) or not timetable:
-        _LOGGER.debug("MasjidBox sensor: no timetable[0] in coordinator data: %s", data)
+    """Return today's entry from the weekly schedule."""
+    days = data.get("data")
+    if not isinstance(days, list) or not days or not isinstance(days[0], dict):
+        _LOGGER.debug("MasjidBox sensor: no data[0] in coordinator data: %s", data)
         return None
-
-    first = timetable[0]
-    if not isinstance(first, dict):
-        _LOGGER.debug("MasjidBox sensor: timetable[0] is not a dict: %s", first)
-        return None
-
-    return first
+    return days[0]
 
 
 class MasjidBoxBaseEntity(CoordinatorEntity[MasjidBoxCoordinator], SensorEntity):
@@ -133,10 +129,13 @@ class MasjidBoxBaseEntity(CoordinatorEntity[MasjidBoxCoordinator], SensorEntity)
         self._entry = entry
         self._slug = slug
 
+        report_url = ((self.coordinator.data or {}).get("links") or {}).get("report")
+
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, slug)},
             name=f"MasjidBox ({slug})",
-            manufacturer="MasjidBox",
+            manufacturer="Prayer times provided by Masjidbox",
+            configuration_url=report_url or "https://masjidbox.com",
         )
 
     @property
@@ -177,34 +176,15 @@ class MasjidBoxPrayerSensor(MasjidBoxBaseEntity):
             _LOGGER.debug("MasjidBox %s sensor has no 'today' data", self._attr_unique_id)
             return None
 
-        if self._is_iqamah:
-            iqamah = today.get("iqamah") or {}
-            value = iqamah.get(self._prayer)
+        if self._prayer == "sunrise":
+            value = today.get("sunrise")
         else:
-            value = today.get(self._prayer)
+            prayer = (today.get("prayers") or {}).get(self._prayer) or {}
+            value = prayer.get("iqamah" if self._is_iqamah else "athan")
 
-        if isinstance(value, list):
-            # In case of lists (e.g. jumuah), use first element
-            value = value[0] if value else None
-
-        if not isinstance(value, str):
-            _LOGGER.debug(
-                "MasjidBox %s sensor has non-string value for %s: %s",
-                self._attr_unique_id,
-                self._prayer,
-                value,
-            )
-            return None
-
-        dt = _parse_timestamp(value)
-        if dt is None:
-            _LOGGER.debug(
-                "MasjidBox %s sensor could not parse datetime from value %s",
-                self._attr_unique_id,
-                value,
-            )
-
-        return dt
+        return _parse_time(
+            today.get("date"), value, (self.coordinator.data or {}).get("timezone")
+        )
 
 
 class MasjidBoxHijriDateSensor(MasjidBoxBaseEntity):
@@ -231,12 +211,6 @@ class MasjidBoxHijriDateSensor(MasjidBoxBaseEntity):
             return None
 
         hijri = today.get("hijri") or {}
-        formatted = hijri.get("formatted")
-        if not isinstance(formatted, str):
-            _LOGGER.debug(
-                "MasjidBox Hijri Date sensor has non-string formatted value: %s",
-                formatted,
-            )
+        if not all(k in hijri for k in ("day", "month", "year")):
             return None
-
-        return formatted
+        return f"{hijri['day']}/{hijri['month']}/{hijri['year']}"

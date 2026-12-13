@@ -75,3 +75,8 @@ dmypy.json
 *.db
 *.db-shm
 *.db-wal
+
+# Postman — keep the collection and the blank *.template.json, never a filled-in
+# environment file (that's where the API key would live)
+postman/*.postman_environment.json
+!postman/*.postman_environment.template.json
