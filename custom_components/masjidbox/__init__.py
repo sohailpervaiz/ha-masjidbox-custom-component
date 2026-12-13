@@ -94,9 +94,24 @@ class MasjidBoxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._masjid_id
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch this week's prayer times from the MasjidBox Hub API."""
+        """Fetch this week's prayer times, masjid profile and donation campaign."""
         masjid_id = await self._resolve_masjid_id()
-        data = await self._get_json(f"/v1/masjids/{masjid_id}/prayer-times/weekly")
+
+        weekly = await self._get_json(f"/v1/masjids/{masjid_id}/prayer-times/weekly")
+        masjid = await self._get_json(f"/v1/masjids/{masjid_id}")
+
+        donation: dict[str, Any] | None = None
+        if masjid.get("hasDonationCampaign"):
+            try:
+                donation = await self._get_json(
+                    f"/v1/masjids/{masjid_id}/donation-campaign"
+                )
+            except UpdateFailed as err:
+                # Don't fail the whole update over a campaign that just got
+                # disabled between the masjid read and this call.
+                _LOGGER.debug("MasjidBox donation campaign fetch failed: %s", err)
+
+        data = {"weekly": weekly, "masjid": masjid, "donation": donation}
         _LOGGER.debug("MasjidBox API response for %s: %s", masjid_id, data)
         return data
 

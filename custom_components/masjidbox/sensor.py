@@ -90,6 +90,31 @@ async def async_setup_entry(
         )
     )
 
+    # Jumu'ah sensors
+    entities.append(
+        MasjidBoxJumuahSensor(
+            coordinator=coordinator, entry=entry, slug=slug, is_iqamah=False
+        )
+    )
+    entities.append(
+        MasjidBoxJumuahSensor(
+            coordinator=coordinator, entry=entry, slug=slug, is_iqamah=True
+        )
+    )
+
+    # Donation campaign sensors, only for a masjid that runs one
+    if (coordinator.data or {}).get("donation"):
+        entities.append(
+            MasjidBoxDonationSensor(
+                coordinator=coordinator, entry=entry, slug=slug, field="collected"
+            )
+        )
+        entities.append(
+            MasjidBoxDonationSensor(
+                coordinator=coordinator, entry=entry, slug=slug, field="target"
+            )
+        )
+
     async_add_entities(entities)
 
 
@@ -107,11 +132,24 @@ def _parse_time(day: str | None, value: str | None, tz: str | None) -> datetime 
 
 def _get_today_data(data: dict[str, Any]) -> dict[str, Any] | None:
     """Return today's entry from the weekly schedule."""
-    days = data.get("data")
+    weekly = (data or {}).get("weekly") or {}
+    days = weekly.get("data")
     if not isinstance(days, list) or not days or not isinstance(days[0], dict):
-        _LOGGER.debug("MasjidBox sensor: no data[0] in coordinator data: %s", data)
+        _LOGGER.debug("MasjidBox sensor: no weekly.data[0] in coordinator data: %s", data)
         return None
     return days[0]
+
+
+def _get_next_jumuah(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the first upcoming day (today or later) with jumu'ah services."""
+    weekly = (data or {}).get("weekly") or {}
+    days = weekly.get("data")
+    if not isinstance(days, list):
+        return None
+    for day in days:
+        if isinstance(day, dict) and day.get("jumuahServices"):
+            return day
+    return None
 
 
 class MasjidBoxBaseEntity(CoordinatorEntity[MasjidBoxCoordinator], SensorEntity):
@@ -129,13 +167,15 @@ class MasjidBoxBaseEntity(CoordinatorEntity[MasjidBoxCoordinator], SensorEntity)
         self._entry = entry
         self._slug = slug
 
-        report_url = ((self.coordinator.data or {}).get("links") or {}).get("report")
+        masjid = ((coordinator.data or {}).get("masjid")) or {}
+        links = masjid.get("links") or {}
+        report_url = links.get("report")
 
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, slug)},
-            name=f"MasjidBox ({slug})",
+            name=f"MasjidBox ({masjid.get('name', slug)})",
             manufacturer="Prayer times provided by Masjidbox",
-            configuration_url=report_url or "https://masjidbox.com",
+            configuration_url=report_url or links.get("website") or "https://masjidbox.com",
         )
 
     @property
@@ -143,6 +183,10 @@ class MasjidBoxBaseEntity(CoordinatorEntity[MasjidBoxCoordinator], SensorEntity)
         """Convenience accessor for today's data."""
         data = self.coordinator.data or {}
         return _get_today_data(data)
+
+    @property
+    def _timezone(self) -> str | None:
+        return ((self.coordinator.data or {}).get("weekly") or {}).get("timezone")
 
 
 class MasjidBoxPrayerSensor(MasjidBoxBaseEntity):
@@ -182,9 +226,7 @@ class MasjidBoxPrayerSensor(MasjidBoxBaseEntity):
             prayer = (today.get("prayers") or {}).get(self._prayer) or {}
             value = prayer.get("iqamah" if self._is_iqamah else "athan")
 
-        return _parse_time(
-            today.get("date"), value, (self.coordinator.data or {}).get("timezone")
-        )
+        return _parse_time(today.get("date"), value, self._timezone)
 
 
 class MasjidBoxHijriDateSensor(MasjidBoxBaseEntity):
@@ -214,3 +256,123 @@ class MasjidBoxHijriDateSensor(MasjidBoxBaseEntity):
         if not all(k in hijri for k in ("day", "month", "year")):
             return None
         return f"{hijri['day']}/{hijri['month']}/{hijri['year']}"
+
+
+class MasjidBoxJumuahSensor(MasjidBoxBaseEntity):
+    """Sensor for the next Jumu'ah (Friday) athan/iqamah time.
+
+    Uses the first jumu'ah service of the next day in the weekly schedule
+    that has one. Where a masjid holds more than one Friday service, the
+    other services are listed in the ``other_services`` attribute.
+    """
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:mosque"
+
+    def __init__(
+        self,
+        coordinator: MasjidBoxCoordinator,
+        entry: ConfigEntry,
+        slug: str,
+        is_iqamah: bool,
+    ) -> None:
+        super().__init__(coordinator, entry, slug)
+        self._is_iqamah = is_iqamah
+
+        kind = "Iqamah" if is_iqamah else "Athan"
+        self._attr_name = f"Jumu'ah {kind}"
+
+        kind_key = "iqamah" if is_iqamah else "athan"
+        self._attr_unique_id = f"masjidbox_{slug}_jumuah_{kind_key}"
+
+    @property
+    def _jumuah_day(self) -> dict[str, Any] | None:
+        return _get_next_jumuah(self.coordinator.data or {})
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the next jumu'ah's athan/iqamah time."""
+        day = self._jumuah_day
+        if not day:
+            return None
+
+        services = day.get("jumuahServices") or []
+        if not services or not isinstance(services[0], dict):
+            return None
+
+        value = services[0].get("iqamah" if self._is_iqamah else "athan")
+        return _parse_time(day.get("date"), value, self._timezone)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """List every jumu'ah service, for masjids with more than one."""
+        day = self._jumuah_day
+        if not day:
+            return None
+        services = day.get("jumuahServices") or []
+        if len(services) <= 1:
+            return None
+        return {"services": services}
+
+
+class MasjidBoxDonationSensor(MasjidBoxBaseEntity):
+    """Sensor for the masjid's default donation campaign (collected/target).
+
+    Amounts come from the API in minor units (e.g. pence), converted here to
+    major units (e.g. pounds) to match Home Assistant's monetary convention.
+    """
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_icon = "mdi:hand-coin"
+
+    def __init__(
+        self,
+        coordinator: MasjidBoxCoordinator,
+        entry: ConfigEntry,
+        slug: str,
+        field: str,
+    ) -> None:
+        super().__init__(coordinator, entry, slug)
+        self._field = field  # "collected" or "target"
+
+        self._attr_name = f"Donation Campaign {field.capitalize()}"
+        self._attr_unique_id = f"masjidbox_{slug}_donation_{field}"
+
+    @property
+    def _campaign(self) -> dict[str, Any] | None:
+        return (self.coordinator.data or {}).get("donation")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the amount, in major currency units."""
+        campaign = self._campaign
+        if not campaign:
+            return None
+        amount_obj = campaign.get(self._field)
+        if not isinstance(amount_obj, dict):
+            return None
+        amount = amount_obj.get("amount")
+        if not isinstance(amount, (int, float)):
+            return None
+        return round(amount / 100, 2)
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        campaign = self._campaign
+        if not campaign:
+            return None
+        amount_obj = campaign.get(self._field)
+        if not isinstance(amount_obj, dict):
+            return None
+        currency = amount_obj.get("currency")
+        return currency.upper() if isinstance(currency, str) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        campaign = self._campaign
+        if not campaign:
+            return None
+        attrs: dict[str, Any] = {"title": campaign.get("title"), "url": campaign.get("url")}
+        if campaign.get("endsAt"):
+            attrs["ends_at"] = campaign["endsAt"]
+        return attrs

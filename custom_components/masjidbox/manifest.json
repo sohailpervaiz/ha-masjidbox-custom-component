@@ -1,7 +1,7 @@
 {
   "domain": "masjidbox",
   "name": "MasjidBox Prayer Times",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "documentation": "https://github.com/sohailpervaiz/ha-masjidbox-custom-component",
   "issue_tracker": "https://github.com/sohailpervaiz/ha-masjidbox-custom-component/issues",
   "requirements": [],

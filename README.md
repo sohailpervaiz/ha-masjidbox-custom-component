@@ -64,6 +64,12 @@ Important: This integration only reads from MasjidBox. It does not create or mod
 - Hijri date support  
   Text sensor with today's Hijri date (`day/month/year`).
 
+- Jumu'ah times  
+  Timestamp sensors for the next Friday's athan and iqamah, where the mosque supplies them. Extra services (for mosques with more than one Friday congregation) are listed as an attribute.
+
+- Donation campaign  
+  If the mosque runs a donation campaign on MasjidBox, sensors for the amount collected and the target, with the campaign title/URL/end date as attributes. No sensors are added when there's no active campaign.
+
 - Config flow (UI setup)  
   Add and configure via the Home Assistant UI – no YAML needed.
 
@@ -95,7 +101,17 @@ For each configured mosque, you get entities like:
 - Hijri calendar
   - `sensor.*_hijri_date` – e.g. `3/7/1448`
 
-All Adhan/Iqamah sensors:
+- Jumu'ah (Friday prayer), where the mosque supplies them
+  - `sensor.*_jumuah_athan`
+  - `sensor.*_jumuah_iqamah`
+
+- Donation campaign, only when the mosque runs one on MasjidBox
+  - `sensor.*_donation_collected`
+  - `sensor.*_donation_target`
+
+(`*` stands for the actual device slug Home Assistant generates from your mosque's name, e.g. `masjidbox_bathgate_mosque` — see Developer Tools → States for the exact id.)
+
+All Adhan/Iqamah/Jumu'ah sensors:
 
 - Use `device_class: timestamp`
 - Are real, timezone-aware datetime values (in the mosque's own timezone)
@@ -148,12 +164,22 @@ After setup completes:
    - `sensor.*_adhan_isha`
    - `sensor.*_iqamah_fajr`
    - `sensor.*_hijri_date`
+   - `sensor.*_jumuah_athan` / `sensor.*_jumuah_iqamah`
+   - `sensor.*_donation_collected` / `sensor.*_donation_target` (if the mosque runs a campaign)
 3. Use them in:
    - Lovelace dashboards (entity cards, table cards)
    - Automations (for example, notify 10 minutes before Isha)
    - Scripts and templates (for example, showing the next prayer time)
 
 ## Example Automations
+
+The entity id each sensor actually gets depends on your mosque's name, so it's
+not a fixed string like `sensor.adhan_maghrib` — Home Assistant derives it
+from the device name (`MasjidBox (<your mosque>)`). Look yours up first in
+Developer Tools → States (filter for `adhan`, `iqamah`, `jumuah` or
+`hijri_date`), then swap it into the examples below. For Bathgate Mosque, for
+example, the Maghrib adhan sensor would be something like
+`sensor.masjidbox_bathgate_mosque_adhan_maghrib`.
 
 ### 1. Notify 10 Minutes Before Maghrib
 
@@ -163,7 +189,7 @@ automation:
     trigger:
       - platform: template
         value_template: >
-          {% set t = states('sensor.bathgate_mosque_adhan_maghrib') | as_datetime %}
+          {% set t = states('sensor.REPLACE_WITH_YOUR_ADHAN_MAGHRIB_ENTITY') | as_datetime %}
           {{ t is not none and
              now() >= (t - timedelta(minutes=10)) and
              now() < (t - timedelta(minutes=9)) }}
@@ -181,7 +207,7 @@ automation:
     trigger:
       - platform: template
         value_template: >
-          {% set t = states('sensor.bathgate_mosque_adhan_maghrib') | as_datetime %}
+          {% set t = states('sensor.REPLACE_WITH_YOUR_ADHAN_MAGHRIB_ENTITY') | as_datetime %}
           {{ t is not none and
              now().replace(second=0, microsecond=0) ==
              t.replace(second=0, microsecond=0) }}
@@ -191,6 +217,29 @@ automation:
           entity_id: light.porch
 ```
 
+### 3. Remind to Prepare for Jumu'ah
+
+```yaml
+automation:
+  - alias: "Notify 30 minutes before Jumu'ah"
+    trigger:
+      - platform: template
+        value_template: >
+          {% set t = states("sensor.REPLACE_WITH_YOUR_JUMUAH_IQAMAH_ENTITY") | as_datetime %}
+          {{ t is not none and
+             now() >= (t - timedelta(minutes=30)) and
+             now() < (t - timedelta(minutes=29)) }}
+    action:
+      - service: notify.mobile_app_your_phone
+        data:
+          message: "Jumu'ah is in 30 minutes."
+```
+
+This only fires if your mosque supplies jumu'ah times on MasjidBox; the
+sensor stays `unavailable` on a Friday with no services, and the entity may
+not point at *this* Friday once Thursday ends (the integration follows
+whichever upcoming day in its weekly window has services).
+
 ## How It Works
 
 ### The Data Flow
@@ -199,17 +248,22 @@ automation:
    You provide your MasjidBox Hub API key and a mosque name to search for, then pick the right mosque from the results. Home Assistant stores the resolved masjid ID (`msj_...`) in the config entry, so it never needs to search again.
 
 2. **Coordinator Fetch**  
-   The integration's `DataUpdateCoordinator` calls:
+   Each update, the integration's `DataUpdateCoordinator` makes up to three calls, all with `Authorization: Bearer <your_api_key>`:
 
    ```
    GET https://hub.masjidbox.com/v1/masjids/{id}/prayer-times/weekly
-   Authorization: Bearer <your_api_key>
+   GET https://hub.masjidbox.com/v1/masjids/{id}
+   GET https://hub.masjidbox.com/v1/masjids/{id}/donation-campaign   (only if the masjid has one)
    ```
 
-   and receives a week of prayer times, in the mosque's own timezone (never converted to UTC).
+   The weekly call returns a week of prayer times (including any jumu'ah services) in the mosque's own timezone, never converted to UTC. The masjid call returns its profile (name, links, whether it runs a donation campaign). The donation call, made only when `hasDonationCampaign` is true, returns that campaign's title, target and collected amounts.
 
 3. **Entity Update**  
-   Each sensor (Adhan/Iqamah/Hijri) reads today's entry from that weekly schedule, combines the day's date with the relevant `HH:mm` wall-clock time, and attaches the mosque's timezone to produce a timezone-aware `datetime`.
+   Each sensor reads from whichever part of that combined data it needs:
+   - Adhan/Iqamah sensors combine today's date with the relevant `HH:mm` wall-clock time and the mosque's timezone to produce a timezone-aware `datetime`.
+   - Jumu'ah sensors do the same, but for the next upcoming day in the weekly window that has a jumu'ah service.
+   - The Hijri sensor reads today's `hijri` block.
+   - Donation sensors read the campaign's `collected`/`target` amounts (converted from minor units, e.g. pence, to major units) and are only added when a campaign exists.
 
 ### Example API-to-Entity Mapping
 
@@ -226,6 +280,7 @@ Given a day's entry like:
     "maghrib": { "athan": "15:44", "iqamah": "15:44" },
     "isha": { "athan": "17:37", "iqamah": "18:45" }
   },
+  "jumuahServices": [{ "athan": "12:45", "iqamah": "13:15" }],
   "hijri": { "day": 3, "month": 7, "year": 1448 }
 }
 ```
@@ -235,6 +290,22 @@ with `timezone: "Europe/London"`, this becomes:
 - `sensor.*_iqamah_fajr` → `2026-12-12T07:30:00+00:00`
 - `sensor.*_adhan_maghrib` → `2026-12-12T15:44:00+00:00`
 - `sensor.*_hijri_date` → `3/7/1448`
+- `sensor.*_jumuah_athan` → `2026-12-12T12:45:00+00:00` (on the next day with a service)
+- `sensor.*_jumuah_iqamah` → `2026-12-12T13:15:00+00:00`
+
+And given a `GET /v1/masjids/{id}/donation-campaign` response like:
+
+```json
+{
+  "title": "Prayer hall extension",
+  "target": { "amount": 5000000, "currency": "gbp" },
+  "collected": { "amount": 3120000, "currency": "gbp" },
+  "url": "https://masjidbox.com/donations/..."
+}
+```
+
+- `sensor.*_donation_collected` → `31200.0 GBP`
+- `sensor.*_donation_target` → `50000.0 GBP`
 
 ## Debug Logging
 
