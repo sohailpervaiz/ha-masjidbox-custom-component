@@ -1,0 +1,147 @@
+{
+  "info": {
+    "name": "MasjidBox Hub API",
+    "description": "Public developer endpoints used by the ha-masjidbox-custom-component integration. Set the `apiKey` collection variable to your mbx_sk_live_... key (never commit it). Docs: https://hub.masjidbox.com/docs",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{apiKey}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://hub.masjidbox.com" },
+    { "key": "apiKey", "value": "", "description": "Your mbx_sk_live_... developer key. Leave blank here; set it per-environment instead." },
+    { "key": "masjidId", "value": "", "description": "Filled in automatically by 'Search masjids' via its test script, or set it yourself, e.g. msj_..." },
+    { "key": "searchQuery", "value": "bathgate" }
+  ],
+  "item": [
+    {
+      "name": "Search masjids",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/v1/masjids/search?q={{searchQuery}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "masjids", "search"],
+          "query": [{ "key": "q", "value": "{{searchQuery}}" }]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const json = pm.response.json();",
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('has at least one result', () => pm.expect(json.data).to.be.an('array').that.is.not.empty);",
+              "if (json.data && json.data.length) {",
+              "    pm.collectionVariables.set('masjidId', json.data[0].id);",
+              "    console.log('Set {{masjidId}} to', json.data[0].id, '-', json.data[0].name);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Nearby masjids",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/v1/masjids/nearby?lat=55.9044&lon=-3.6418",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "masjids", "nearby"],
+          "query": [
+            { "key": "lat", "value": "55.9044", "description": "Bathgate, Scotland" },
+            { "key": "lon", "value": "-3.6418" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Masjid details",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/v1/masjids/{{masjidId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "masjids", "{{masjidId}}"]
+        }
+      }
+    },
+    {
+      "name": "Today's prayer times",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/v1/masjids/{{masjidId}}/prayer-times",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "masjids", "{{masjidId}}", "prayer-times"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('has prayers block', () => pm.expect(json.prayers).to.be.an('object'));",
+              "pm.test('has timezone', () => pm.expect(json.timezone).to.be.a('string'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "This week of prayer times",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/v1/masjids/{{masjidId}}/prayer-times/weekly",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "masjids", "{{masjidId}}", "prayer-times", "weekly"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('has 7 days of data', () => pm.expect(json.data).to.be.an('array').with.lengthOf(7));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "This month of prayer times",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/v1/masjids/{{masjidId}}/prayer-times/monthly?month=current",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "masjids", "{{masjidId}}", "prayer-times", "monthly"],
+          "query": [
+            { "key": "month", "value": "current", "description": "current (default) or next" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Next jumu'ah times",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/v1/masjids/{{masjidId}}/jumuah-times",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "masjids", "{{masjidId}}", "jumuah-times"]
+        }
+      }
+    }
+  ]
+}

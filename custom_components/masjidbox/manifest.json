@@ -1,8 +1,9 @@
 {
   "domain": "masjidbox",
   "name": "MasjidBox Prayer Times",
-  "version": "0.0.1",
-  "documentation": "https://example.com/masjidbox-homeassistant",
+  "version": "0.2.0",
+  "documentation": "https://github.com/sohailpervaiz/ha-masjidbox-custom-component",
+  "issue_tracker": "https://github.com/sohailpervaiz/ha-masjidbox-custom-component/issues",
   "requirements": [],
   "codeowners": [
     "@sohailpervaiz"
